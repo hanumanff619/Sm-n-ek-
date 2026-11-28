@@ -1,5 +1,5 @@
 // ============================================================================
-// Směnářek 1.8.1 – KOMPLETNÍ FULL VERZE (Hanuman & Family Edition)
+// Směnářek 1.8.4 – KOMPLETNÍ FULL VERZE (Hanuman & Family Edition)
 // ============================================================================
 
 const MEAL_DEDUCT = 40;
@@ -52,6 +52,11 @@ if (!state.monthRates) state.monthRates = {};
 if (!state.monthOvertime) state.monthOvertime = {};
 if (!state.monthOTIn) state.monthOTIn = {};
 if (!state.monthOTOut) state.monthOTOut = {};
+
+if (!state.monthLunchPlus) state.monthLunchPlus = {};
+if (!state.monthLunchMinus) state.monthLunchMinus = {};
+if (!state.monthMealPlus) state.monthMealPlus = {};
+if (!state.monthMealMinus) state.monthMealMinus = {};
 
 if (!state.avg) {
     state.avg = {
@@ -276,6 +281,23 @@ function bindInputsOnce() {
         };
     }
 
+    const monthFoodInputs = [
+        ['lunch_plus', 'monthLunchPlus'],
+        ['lunch_minus', 'monthLunchMinus'],
+        ['meal_plus', 'monthMealPlus'],
+        ['meal_minus', 'monthMealMinus']
+    ];
+    monthFoodInputs.forEach(([id, storeKey]) => {
+        const el = $(id);
+        if (!el) return;
+        el.oninput = e => {
+            const key = ym(current);
+            state[storeKey][key] = e.target.value === '' ? null : Math.max(0, Math.round(nval(e.target.value)));
+            save();
+            calcPay();
+        };
+    });
+
     if ($('bonus_pct')) {
         $('bonus_pct').value = state.bonus_pct;
         $('bonus_pct').oninput = e => {
@@ -394,6 +416,10 @@ function refreshMonthScopedInputs() {
     if ($('rate_nepretrzity')) $('rate_nepretrzity').value = state.monthOvertime[key] ?? '';
     if ($('ot_prev_in')) $('ot_prev_in').value = state.monthOTIn[key] ?? '';
     if ($('ot_prev_out')) $('ot_prev_out').value = state.monthOTOut[key] ?? '';
+    if ($('lunch_plus')) $('lunch_plus').value = state.monthLunchPlus[key] ?? '';
+    if ($('lunch_minus')) $('lunch_minus').value = state.monthLunchMinus[key] ?? '';
+    if ($('meal_plus')) $('meal_plus').value = state.monthMealPlus[key] ?? '';
+    if ($('meal_minus')) $('meal_minus').value = state.monthMealMinus[key] ?? '';
 }
 
 function updateStats() {
@@ -403,7 +429,7 @@ function updateStats() {
 
     let dDay = 0, nDay = 0, vacDays = 0, docDays = 0, hours = 0, nightH = 0, afterH = 0, weekendH = 0, holWorkedH = 0, rDays = 0, oDays = 0, fDays = 0;
     let vacHours = 0, docHours = 0, unworkedHolHours = 0;
-    let continuousH = 0; // Celkové hodiny v nepřetržitém provozu (D + N)
+    let continuousH = 0;
     let workDaysCount = 0;
 
     for (let i = 1; i <= last.getDate(); i++) {
@@ -552,8 +578,6 @@ function calcPay() {
     const nightPay = r.n * C.nightH;                          
     const odpoPay = r.o * C.afterH;                           
     const hlukPay = C.fDays * (7.75 * 6);                     
-
-    // Příplatek za práci v nepřetržitém režimu (4 Kč/h za směny D a N)
     const continuousPay = C.continuousH * 4;
 
     const currentMonth = current.getMonth();
@@ -580,7 +604,6 @@ function calcPay() {
             if (isW(dt)) mc += 2; 
             else { mc += 1; if(!noL) lc++; else mc++; } 
         } else if (t === 'R' || t === 'RJ' || t === 'O' || t === 'F' || t === 'FO' || t === 'F16' || t === '1/2') { 
-            // Příplatek za ranní směny v sobotu
             if ((t === 'R' || t === 'RJ') && isSat(dt)) satB += 500;
             
             if (t === 'FO') {
@@ -604,14 +627,30 @@ function calcPay() {
         }
     }
 
+    // Korekce obědů a stravenek podle zadaných + / − políček pro daný měsíc
+    const lPlus = nval(state.monthLunchPlus[ymKey]);
+    const lMinus = nval(state.monthLunchMinus[ymKey]);
+    const mPlus = nval(state.monthMealPlus[ymKey]);
+    const mMinus = nval(state.monthMealMinus[ymKey]);
+
+    lc = Math.max(0, lc + lPlus - lMinus);
+    mc = Math.max(0, mc + mPlus - mMinus);
+
     const mealDeduct = mc * MEAL_DEDUCT;                      
     const lunchDeduct = lc * LUNCH_DEDUCT;                    
     
+    // 1. Hrubá mzda (cafeterie jde úplně mimo mzdu, odvody i daň)
     const gross = basePay + odpoPay + nightPay + weekPay + holWorkedPay + otExtraPay + primeP + vacPay + docPay + unworkedHolPay + annB + fund + satB + hlukPay + continuousPay;
 
-    const soc = Math.round(gross * 0.065);
-    const hlth = Math.round(gross * 0.045);
-    const tax = Math.max(0, (Math.ceil(gross) - soc - hlth) * 0.15 - 2570);
+    // 2. Odvody zaměstnance (7,1 % sociální + 4,5 % zdravotní)
+    const soc = Math.ceil(gross * 0.071);
+    const hlth = Math.ceil(gross * 0.045);
+
+    // 3. Záloha na daň z příjmu (15 % ze základu zaokrouhleného na celé stokoruny nahoru, minus sleva 2 570 Kč)
+    const taxBase = Math.ceil(gross / 100) * 100;
+    const tax = Math.max(0, Math.ceil(taxBase * 0.15) - 2570);
+
+    // 4. Čistá mzda (odečet obědů a stravenek až z vypočtené čisté mzdy)
     const net = gross - soc - hlth - tax - (mealDeduct + lunchDeduct);
 
     if ($('pay')) {
@@ -631,20 +670,20 @@ function calcPay() {
             ['Odměna z fondu vedoucího', money(fund)],
             ['Prémie k časové mzdě přímé (' + (state.bonus_pct || 0) + '%)', money(primeP)],
             ['Motivační odměna', money(annB)],
-            ['Obědy Gastro ('+lc+' ks)', '− ' + money(lunchDeduct)],
-            ['Stravenky ks ('+mc+' ks)', '− ' + money(mealDeduct)]
+            ['Obědy Gastro (' + lc + ' ks)', '− ' + money(lunchDeduct)],
+            ['Stravenky ks (' + mc + ' ks)', '− ' + money(mealDeduct)]
         ].map(([k, v]) => `<div class="payline"><span>${k}</span><span><b>${v}</b></span></div>`).join('');
     }
 
     $('gross').textContent = '💼 Hrubá mzda: ' + money(gross);
     $('net').textContent = '💵 Čistá mzda (odhad): ' + money(net);
-    $('meal').textContent = '🍽️ Stravenky: ' + mc + ' ks — ' + money(mc * 110);
+    $('meal').textContent = '🍽️ Stravenky: ' + mc + ' ks — ' + money(mc * MEAL_INFO_VALUE);
     const cafVal = state.cafeteria_ok ? '1 000,00 Kč' : '0,00 Kč';
     if ($('cafInfo')) {
         $('cafInfo').innerHTML = `🎁 Cafeterie: <b>${cafVal}</b>`;
     }
     state.yearSummary[current.getFullYear()] = state.yearSummary[current.getFullYear()] || {};
-    state.yearSummary[current.getFullYear()][current.getMonth()] = { gross, net, hours: C.hours, mealCount: mc, mealValue: mc * 110, ts: Date.now() };
+    state.yearSummary[current.getFullYear()][current.getMonth()] = { gross, net, hours: C.hours, mealCount: mc, mealValue: mc * MEAL_INFO_VALUE, ts: Date.now() };
     save();
     renderYearSummary();
 }
